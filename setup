@@ -1,0 +1,39 @@
+#!/bin/bash
+# Build and install tinyasrd and tinyasr-ctl for Linux and Omarchy.
+
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")" && pwd)"
+prefix="${PREFIX:-$HOME/.local}"
+
+echo "Building tinyasrd and tinyasr-ctl (release)..."
+cargo build --release --locked --manifest-path "$root/Cargo.toml" --workspace
+
+install -Dm755 "$root/target/release/tinyasrd" "$prefix/bin/tinyasrd"
+install -Dm755 "$root/target/release/tinyasr-ctl" "$prefix/bin/tinyasr-ctl"
+
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -Dm644 "$root/share/omarchy-tinyasr.service" "$unit_dir/omarchy-tinyasr.service"
+sed -i "s|@BINDIR@|$prefix/bin|g" "$unit_dir/omarchy-tinyasr.service"
+systemctl --user daemon-reload 2>/dev/null || true
+
+echo ""
+echo "Installed:"
+echo "  $prefix/bin/tinyasrd"
+echo "  $prefix/bin/tinyasr-ctl"
+echo "  $unit_dir/omarchy-tinyasr.service"
+echo ""
+echo "Running verification..."
+"$prefix/bin/tinyasr-ctl" --verify
+echo ""
+echo "Download the default English / Spanish / Italian / Portuguese model (~31 MiB):"
+echo "  tinyasr-ctl models download en-es-it-pt"
+echo ""
+echo "Put the widget on your Omarchy bar:"
+echo "  omarchy bar put io.github.sh1neinouzen86.tinyasr --section right"
+echo ""
+echo "Optional — enable the background daemon at login:"
+echo "  systemctl --user enable --now omarchy-tinyasr.service"
+echo ""
+echo "Optional — add a Hyprland dictation shortcut in ~/.config/hypr/bindings.conf:"
+echo "  bindd = SUPER SHIFT, SPACE, Toggle TinyASR dictation, exec, tinyasr-ctl toggle"

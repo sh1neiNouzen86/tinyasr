@@ -1,0 +1,68 @@
+# Maintainer: sh1neiNouzen86 <https://github.com/sh1neiNouzen86/tinyasr>
+# Powered by dkaraush/tinyasr (https://github.com/dkaraush/tinyasr)
+#
+# Builds directly from a verified local checkout:
+#   cd packaging && makepkg -si
+
+pkgname=omarchy-tinyasr
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Offline Superwhisper-style voice dictation daemon, CLI, and Omarchy shell plugin powered by TinyASR'
+arch=('aarch64' 'x86_64')
+url='https://github.com/sh1neiNouzen86/tinyasr'
+license=('Apache-2.0')
+depends=(
+  'curl'
+  'pipewire'
+  'wl-clipboard'
+  'wtype'
+)
+optdepends=(
+  'ffmpeg: transcribe audio and video files (mp3, m4a, ogg, flac, mp4, webm)'
+  'libnotify: desktop notifications outside Omarchy'
+)
+makedepends=(
+  'cargo'
+  'git'
+)
+source=()
+sha256sums=()
+
+prepare() {
+  local repo_root="$startdir/.."
+  if [[ ! -f "$repo_root/Cargo.toml" || ! -f "$repo_root/Cargo.lock" ]]; then
+    echo "error: run makepkg from packaging/ inside a verified checkout of tinyasr" >&2
+    return 1
+  fi
+
+  rm -rf "$srcdir/$pkgname-$pkgver"
+  mkdir -p "$srcdir/$pkgname-$pkgver"
+  git -C "$repo_root" archive --format=tar HEAD | tar -x -C "$srcdir/$pkgname-$pkgver"
+
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --workspace
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 target/release/tinyasrd "$pkgdir/usr/bin/tinyasrd"
+  install -Dm755 target/release/tinyasr-ctl "$pkgdir/usr/bin/tinyasr-ctl"
+  install -Dm644 share/omarchy-tinyasr.service "$pkgdir/usr/lib/systemd/user/omarchy-tinyasr.service"
+  sed -i 's|@BINDIR@|/usr/bin|g' "$pkgdir/usr/lib/systemd/user/omarchy-tinyasr.service"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+}

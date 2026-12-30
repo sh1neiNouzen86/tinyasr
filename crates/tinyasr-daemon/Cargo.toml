@@ -1,0 +1,23 @@
+[package]
+name = "tinyasr-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Background offline speech-to-text daemon (tinyasrd) and CLI controller (tinyasr-ctl) for Omarchy."
+
+[[bin]]
+name = "tinyasrd"
+path = "src/daemon.rs"
+
+[[bin]]
+name = "tinyasr-ctl"
+path = "src/ctl.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tinyasr = { path = "../tinyasr" }
+tinyasr-core = { path = "../tinyasr-core" }

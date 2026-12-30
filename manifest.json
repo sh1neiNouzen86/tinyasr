@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.sh1neinouzen86.tinyasr",
+  "name": "TinyASR",
+  "version": "0.1.0",
+  "author": "sh1neiNouzen86",
+  "license": "Apache-2.0",
+  "description": "Offline Superwhisper-style voice dictation, live streaming HUD, modes, and file transcription powered by TinyASR.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "TinyASR",
+    "description": "Fast local speech-to-text dictation with live streaming, modes, 75-language models, and history.",
+    "category": "Tools",
+    "aliases": [
+      "tinyasr",
+      "superwhisper",
+      "whisper",
+      "dictation",
+      "voice",
+      "speech",
+      "asr",
+      "stt"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showHud": true,
+      "showLivePreview": true,
+      "showTimer": true,
+      "ctlPath": ""
+    },
+    "schema": [
+      {
+        "key": "showHud",
+        "type": "boolean",
+        "label": "Show floating recording HUD",
+        "description": "Displays a bottom-center live waveform and caption pill while dictating.",
+        "defaultValue": true
+      },
+      {
+        "key": "showLivePreview",
+        "type": "boolean",
+        "label": "Show live streaming text in HUD",
+        "description": "Displays real-time partial transcription inside the floating recording pill.",
+        "defaultValue": true
+      },
+      {
+        "key": "showTimer",
+        "type": "boolean",
+        "label": "Show recording timer in bar",
+        "description": "Displays elapsed duration beside the bar icon while recording.",
+        "defaultValue": true
+      },
+      {
+        "key": "ctlPath",
+        "type": "path",
+        "label": "Path to tinyasr-ctl",
+        "description": "Leave empty to auto-discover tinyasr-ctl on PATH or ~/.local/bin.",
+        "defaultValue": ""
+      }
+    ]
+  }
+}
