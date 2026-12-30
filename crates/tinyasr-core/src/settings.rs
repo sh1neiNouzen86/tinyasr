@@ -180,6 +180,8 @@ pub struct Settings {
     pub input_gain_db: f32,
     /// Adaptive automatic gain control (AGC) + soft limiter for quiet microphones.
     pub auto_gain: bool,
+    /// Enable live spectrogram and audio telemetry overlay inside the recording HUD.
+    pub debug_mode: bool,
     /// Optional PipeWire/PulseAudio source name (empty = default microphone).
     pub audio_source: String,
     /// Display hint for the user's Hyprland shortcut binding.
@@ -211,6 +213,7 @@ impl Default for Settings {
             threads: default_threads,
             input_gain_db: 12.0,
             auto_gain: true,
+            debug_mode: false,
             audio_source: String::new(),
             shortcut: "Alt+Space · Right Alt".into(),
             vocabulary: Vec::new(),
@@ -328,6 +331,7 @@ pub struct SettingsPatch {
     pub threads: Option<usize>,
     pub input_gain_db: Option<f32>,
     pub auto_gain: Option<bool>,
+    pub debug_mode: Option<bool>,
     pub audio_source: Option<String>,
     pub shortcut: Option<String>,
     pub local_llm_url: Option<String>,
@@ -365,6 +369,9 @@ impl Settings {
         }
         if let Some(v) = patch.auto_gain {
             self.auto_gain = v;
+        }
+        if let Some(v) = patch.debug_mode {
+            self.debug_mode = v;
         }
         if let Some(v) = patch.audio_source {
             self.audio_source = v;

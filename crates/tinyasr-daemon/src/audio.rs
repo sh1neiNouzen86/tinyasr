@@ -159,6 +159,26 @@ impl Default for SignalConditioner {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConditionerStats {
+    pub raw_rms_db: f32,
+    pub boosted_rms_db: f32,
+    pub peak_db: f32,
+    pub noise_floor_db: f32,
+    pub base_gain_db: f32,
+    pub agc_gain_db: f32,
+    pub limiter_active: bool,
+}
+
+#[inline]
+fn linear_to_db(v: f32) -> f32 {
+    if v <= 1e-6 {
+        -96.0
+    } else {
+        (20.0 * v.log10()).clamp(-96.0, 0.0)
+    }
+}
+
 impl SignalConditioner {
     pub fn new() -> Self {
         Self {
@@ -170,23 +190,27 @@ impl SignalConditioner {
         }
     }
 
-    pub fn process(&mut self, samples: &mut [f32], gain_db: f32, auto_gain: bool) {
+    pub fn process(&mut self, samples: &mut [f32], gain_db: f32, auto_gain: bool) -> ConditionerStats {
         if samples.is_empty() {
-            return;
+            return ConditionerStats::default();
         }
 
         // 1. High-pass filter (~60 Hz at 16 kHz: r = exp(-2*pi*60/16000) ~= 0.9767)
         const HP_R: f32 = 0.9767;
+        let mut raw_sum_sq = 0.0f32;
         for s in samples.iter_mut() {
             let x = *s;
             let y = x - self.hp_prev_in + HP_R * self.hp_prev_out;
             self.hp_prev_in = x;
             self.hp_prev_out = y;
             *s = y;
+            raw_sum_sq += y * y;
         }
+        let raw_rms = (raw_sum_sq / samples.len() as f32).sqrt();
 
         // 2. Apply base linear gain from user dB setting (0..30 dB => 1.0..31.6x)
-        let base_gain = 10.0f32.powf(gain_db.clamp(0.0, 30.0) / 20.0);
+        let clamped_gain_db = gain_db.clamp(0.0, 30.0);
+        let base_gain = 10.0f32.powf(clamped_gain_db / 20.0);
         let mut sum_sq = 0.0f32;
         let mut peak = 0.0f32;
         for s in samples.iter_mut() {
@@ -241,10 +265,143 @@ impl SignalConditioner {
         self.agc_gain = end_gain;
 
         let denom = samples.len().max(1) as f32;
+        let mut out_sum_sq = 0.0f32;
+        let mut out_peak = 0.0f32;
+        let mut limiter_active = false;
         for (i, s) in samples.iter_mut().enumerate() {
             let g = start_gain + (end_gain - start_gain) * (i as f32 / denom);
-            *s = soft_limit(*s * g);
+            let pre = *s * g;
+            if pre.abs() > 0.80 {
+                limiter_active = true;
+            }
+            let out = soft_limit(pre);
+            *s = out;
+            out_sum_sq += out * out;
+            out_peak = out_peak.max(out.abs());
         }
+        let out_rms = (out_sum_sq / samples.len() as f32).sqrt();
+
+        ConditionerStats {
+            raw_rms_db: linear_to_db(raw_rms),
+            boosted_rms_db: linear_to_db(out_rms),
+            peak_db: linear_to_db(out_peak),
+            noise_floor_db: linear_to_db(self.noise_floor_rms),
+            base_gain_db: clamped_gain_db,
+            agc_gain_db: 20.0 * end_gain.max(1e-4).log10(),
+            limiter_active,
+        }
+    }
+}
+
+/// Computes a 24-band log-frequency spectrum (60 Hz .. 8000 Hz) normalized to `0.0..=1.0`
+/// using a zero-dependency 256-point Radix-2 FFT with Hann windowing.
+pub fn compute_spectrum_24(samples: &[f32]) -> Vec<f32> {
+    const N: usize = 256;
+    const BANDS: usize = 24;
+    if samples.len() < N {
+        return vec![0.0; BANDS];
+    }
+
+    // Average power across up to 4 overlapping windows inside the chunk for stable visuals.
+    let mut avg_power = [0.0f32; N / 2 + 1];
+    let step = ((samples.len() - N) / 3).max(1);
+    let mut windows = 0usize;
+    let mut offset = 0usize;
+    let mut re = [0.0f32; N];
+    let mut im = [0.0f32; N];
+
+    while offset + N <= samples.len() && windows < 4 {
+        for i in 0..N {
+            let w = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (N - 1) as f32).cos());
+            re[i] = samples[offset + i] * w;
+            im[i] = 0.0;
+        }
+        fft_radix2(&mut re, &mut im);
+        let scale = 2.0 / (N as f32);
+        for k in 0..=N / 2 {
+            let mag2 = (re[k] * re[k] + im[k] * im[k]) * scale * scale;
+            avg_power[k] += mag2;
+        }
+        windows += 1;
+        offset += step;
+    }
+
+    if windows == 0 {
+        return vec![0.0; BANDS];
+    }
+    let inv_w = 1.0 / windows as f32;
+    for p in &mut avg_power {
+        *p *= inv_w;
+    }
+
+    // Map FFT bins (bin_hz = 16000 / 256 = 62.5 Hz) into 24 log-spaced bands from 62.5 Hz to 8000 Hz.
+    let min_f = 62.5f32;
+    let max_f = (SAMPLE_RATE as f32) * 0.5;
+    let ratio = (max_f / min_f).powf(1.0 / BANDS as f32);
+    let bin_hz = SAMPLE_RATE as f32 / N as f32;
+
+    let mut out = Vec::with_capacity(BANDS);
+    for b in 0..BANDS {
+        let f_lo = min_f * ratio.powi(b as i32);
+        let f_hi = min_f * ratio.powi(b as i32 + 1);
+        let k_lo = ((f_lo / bin_hz).floor() as usize).clamp(1, N / 2);
+        let k_hi = ((f_hi / bin_hz).ceil() as usize).clamp(k_lo, N / 2);
+        let mut band_power = 0.0f32;
+        for k in k_lo..=k_hi {
+            band_power = band_power.max(avg_power[k]);
+        }
+        let mag = band_power.sqrt();
+        // Map -64 dB .. -4 dB to 0.0 .. 1.0
+        let db = if mag <= 1e-6 { -96.0 } else { 20.0 * mag.log10() };
+        let norm = ((db + 64.0) / 60.0).clamp(0.0, 1.0);
+        out.push((norm * 1000.0).round() / 1000.0);
+    }
+    out
+}
+
+fn fft_radix2(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+
+    let mut len = 2usize;
+    while len <= n {
+        let half = len >> 1;
+        let ang = -2.0 * std::f32::consts::PI / len as f32;
+        let wlen_re = ang.cos();
+        let wlen_im = ang.sin();
+        let mut i = 0;
+        while i < n {
+            let mut w_re = 1.0f32;
+            let mut w_im = 0.0f32;
+            for k in 0..half {
+                let u_re = re[i + k];
+                let u_im = im[i + k];
+                let v_re = re[i + k + half] * w_re - im[i + k + half] * w_im;
+                let v_im = re[i + k + half] * w_im + im[i + k + half] * w_re;
+                re[i + k] = u_re + v_re;
+                im[i + k] = u_im + v_im;
+                re[i + k + half] = u_re - v_re;
+                im[i + k + half] = u_im - v_im;
+                let next_re = w_re * wlen_re - w_im * wlen_im;
+                let next_im = w_re * wlen_im + w_im * wlen_re;
+                w_re = next_re;
+                w_im = next_im;
+            }
+            i += len;
+        }
+        len <<= 1;
     }
 }
 
@@ -302,10 +459,34 @@ mod tests {
         let mut buf: Vec<f32> = (0..CHUNK_SAMPLES)
             .map(|i| 0.95 * (2.0 * std::f32::consts::PI * 300.0 * i as f32 / 16000.0).sin())
             .collect();
-        cond.process(&mut buf, 24.0, true);
+        let stats = cond.process(&mut buf, 24.0, true);
+        assert!(stats.limiter_active);
         for &s in &buf {
             assert!(s.is_finite() && s.abs() <= 0.99);
         }
+    }
+
+    #[test]
+    fn spectrum_24_isolates_1khz_tone_and_silence() {
+        let silence = vec![0.0f32; CHUNK_SAMPLES];
+        let s_spec = compute_spectrum_24(&silence);
+        assert_eq!(s_spec.len(), 24);
+        assert!(s_spec.iter().all(|&v| v == 0.0));
+
+        let tone: Vec<f32> = (0..CHUNK_SAMPLES)
+            .map(|i| 0.4 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 16000.0).sin())
+            .collect();
+        let t_spec = compute_spectrum_24(&tone);
+        assert_eq!(t_spec.len(), 24);
+        let (peak_idx, &peak_val) = t_spec
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap();
+        // 1 kHz lies around band 12..14 in log(62.5..8000) across 24 bands.
+        assert!((11..=15).contains(&peak_idx), "unexpected 1kHz peak band: {peak_idx} ({t_spec:?})");
+        assert!(peak_val > 0.7, "expected strong 1kHz peak: {peak_val}");
+        assert!(t_spec[0] < 0.2 && t_spec[23] < 0.2, "unexpected leakage: {t_spec:?}");
     }
 }
 

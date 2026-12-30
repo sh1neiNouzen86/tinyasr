@@ -9,7 +9,7 @@ use tinyasr::{Event, Models, Options, SAMPLE_RATE, Session, Transcription, Word}
 use tinyasr_core::APP_VERSION;
 use tinyasr_core::catalog;
 use tinyasr_core::history::{HistoryEntry, HistoryStore, now_ms};
-use tinyasr_core::ipc::{AssetStatus, DownloadState, LiveSessionState, Phase, StatusSnapshot};
+use tinyasr_core::ipc::{AssetStatus, DebugAudioMetrics, DownloadState, LiveSessionState, Phase, StatusSnapshot};
 use tinyasr_core::paths;
 use tinyasr_core::postprocess;
 use tinyasr_core::settings::{ModeConfig, ReplacementRule, Settings, SettingsPatch};
@@ -186,6 +186,7 @@ impl DaemonEngine {
                     committed_text: String::new(),
                     partial_text: String::new(),
                     combined_text: String::new(),
+                    debug: None,
                 };
                 g.recording = Some(ActiveRecording {
                     stop_flag: Arc::clone(&stop_clone),
@@ -734,18 +735,19 @@ fn run_recording_loop(
             Err(_) => break,
         };
         total_samples += n;
-        // Read live gain/AGC settings on every chunk so tuning applies immediately mid-recording.
-        let (gain_db, auto_gain) = {
+        // Read live gain/AGC/debug settings on every chunk so tuning applies immediately mid-recording.
+        let (gain_db, auto_gain, debug_mode) = {
             let g = state.lock().unwrap();
-            (g.settings.input_gain_db, g.settings.auto_gain)
+            (g.settings.input_gain_db, g.settings.auto_gain, g.settings.debug_mode)
         };
-        conditioner.process(&mut chunk_buf, gain_db, auto_gain);
+        let cond_stats = conditioner.process(&mut chunk_buf, gain_db, auto_gain);
         let level = audio::rms_level(&chunk_buf);
         if level > 0.12 {
             heard_any_speech = true;
             last_speech_instant = Instant::now();
         }
 
+        let push_t0 = Instant::now();
         if session.is_none() {
             lid_buffer.extend_from_slice(&chunk_buf);
             // Collect ~1.6 s of audio (or speech) before picking language with TinyLID.
@@ -783,6 +785,7 @@ fn run_recording_loop(
                 &mut partial_tail,
             );
         }
+        let push_ms = push_t0.elapsed().as_secs_f32() * 1000.0;
 
         // Optional VAD/RMS auto-stop after trailing silence
         if settings.auto_stop_silence_secs > 0 && heard_any_speech {
@@ -804,6 +807,21 @@ fn run_recording_loop(
             partial_words.extend(partial_tail.iter().cloned());
             let partial_text = postprocess::join_words(&partial_words);
             let combined_text = combine_text(&committed_text, &partial_text);
+            let debug_metrics = if debug_mode {
+                Some(DebugAudioMetrics {
+                    raw_rms_db: (cond_stats.raw_rms_db * 10.0).round() / 10.0,
+                    boosted_rms_db: (cond_stats.boosted_rms_db * 10.0).round() / 10.0,
+                    peak_db: (cond_stats.peak_db * 10.0).round() / 10.0,
+                    noise_floor_db: (cond_stats.noise_floor_db * 10.0).round() / 10.0,
+                    base_gain_db: cond_stats.base_gain_db,
+                    agc_gain_db: (cond_stats.agc_gain_db * 10.0).round() / 10.0,
+                    limiter_active: cond_stats.limiter_active,
+                    push_ms: (push_ms * 10.0).round() / 10.0,
+                    spectrum: audio::compute_spectrum_24(&chunk_buf),
+                })
+            } else {
+                None
+            };
 
             let snap = {
                 let mut g = state.lock().unwrap();
@@ -813,6 +831,7 @@ fn run_recording_loop(
                 g.live.committed_text = committed_text;
                 g.live.partial_text = partial_text;
                 g.live.combined_text = combined_text;
+                g.live.debug = debug_metrics;
                 build_snapshot(&g)
             };
             on_change(snap);

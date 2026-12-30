@@ -38,6 +38,7 @@
   "label.autoStop": "Silence Auto-Stop",
   "label.micBoost": "Mic Boost",
   "label.autoGain": "Auto Gain (AGC)",
+  "label.debugSpectrogram": "Debug Spectrogram",
   "label.off": "Off",
   "label.floatingHud": "Floating Recording HUD",
   "label.notifications": "Completion Notification",

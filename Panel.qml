@@ -44,6 +44,7 @@ Panel {
   property string outputMode: "type-and-copy"
   property real inputGainDb: 12.0
   property bool autoGain: true
+  property bool debugMode: false
   property int autoStopSilenceSecs: 0
   property bool daemonShowHud: true
   property bool notifyOnComplete: false
@@ -60,6 +61,15 @@ Panel {
   property real elapsedSecs: 0.0
   property real audioLevel: 0.0
   property string liveText: ""
+  property real debugRawDb: -96.0
+  property real debugOutDb: -96.0
+  property real debugPeakDb: -96.0
+  property real debugFloorDb: -96.0
+  property real debugAgcDb: 0.0
+  property real debugPushMs: 0.0
+  property bool debugLimiterActive: false
+  property var spectrogramHistory: []
+  property int spectrogramVersion: 0
   property real downloadProgress: 0.0
   property string downloadStep: ""
   property string downloadModelId: ""
@@ -221,6 +231,7 @@ Panel {
         root.inputGainDb = (data.settings.inputGainDb === undefined || data.settings.inputGainDb === null)
           ? 12.0 : Number(data.settings.inputGainDb)
         root.autoGain = data.settings.autoGain !== false
+        root.debugMode = Boolean(data.settings.debugMode)
         root.autoStopSilenceSecs = Number(data.settings.autoStopSilenceSecs) || 0
         root.daemonShowHud = data.settings.showHud !== false
         root.notifyOnComplete = Boolean(data.settings.notifyOnComplete)
@@ -245,6 +256,24 @@ Panel {
         root.audioLevel = Math.max(0, Math.min(1, Number(data.live.audioLevel) || 0))
         root.detectedLanguage = data.live.detectedLanguage ? String(data.live.detectedLanguage) : ""
         root.liveText = data.live.combinedText ? String(data.live.combinedText).slice(0, 1200) : ""
+        if (data.live.debug && Array.isArray(data.live.debug.spectrum)) {
+          root.debugRawDb = Number(data.live.debug.rawRmsDb) || -96
+          root.debugOutDb = Number(data.live.debug.boostedRmsDb) || -96
+          root.debugPeakDb = Number(data.live.debug.peakDb) || -96
+          root.debugFloorDb = Number(data.live.debug.noiseFloorDb) || -96
+          root.debugAgcDb = Number(data.live.debug.agcGainDb) || 0
+          root.debugPushMs = Number(data.live.debug.pushMs) || 0
+          root.debugLimiterActive = Boolean(data.live.debug.limiterActive)
+          var bins = data.live.debug.spectrum.slice(0, 24)
+          var hist = root.spectrogramHistory
+          hist.push(bins)
+          if (hist.length > 64) hist.shift()
+          root.spectrogramHistory = hist
+          root.spectrogramVersion++
+          if (spectrogramCanvas.visible) spectrogramCanvas.requestPaint()
+        } else if (!data.live.active) {
+          root.spectrogramHistory = []
+        }
       }
 
       if (data.download) {
@@ -382,7 +411,10 @@ Panel {
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Style.space(32)
-      width: Math.min(parent.width - Style.space(40), Math.max(Style.space(300), hudCol.implicitWidth + Style.space(28)))
+      width: Math.min(
+        parent.width - Style.space(40),
+        Math.max(root.debugMode ? Style.space(440) : Style.space(300), hudCol.implicitWidth + Style.space(28))
+      )
       height: hudCol.implicitHeight + Style.space(20)
       radius: Style.space(14)
       color: Util.alpha(Commons.Color.popups.background, 0.94)
@@ -500,6 +532,132 @@ Panel {
           wrapMode: Text.Wrap
           maximumLineCount: 2
           elide: Text.ElideLeft
+        }
+
+        // Live Debug Spectrogram Waterfall + DSP Telemetry (shown when debugMode is enabled)
+        ColumnLayout {
+          visible: root.debugMode && root.isRecording
+          Layout.fillWidth: true
+          spacing: Style.space(4)
+
+          Rectangle {
+            Layout.fillWidth: true
+            height: Style.space(84)
+            radius: Style.space(6)
+            color: Util.alpha("#000000", 0.55)
+            border.width: 1
+            border.color: Util.alpha(Commons.Color.popups.text, 0.12)
+            clip: true
+
+            Canvas {
+              id: spectrogramCanvas
+              anchors.fill: parent
+              anchors.margins: 1
+              visible: root.debugMode && root.isRecording
+
+              function heatColor(v) {
+                var t = Math.max(0, Math.min(1, v))
+                if (t < 0.08) return "rgba(10, 12, 20, 0.85)"
+                var r, g, b
+                if (t < 0.35) {
+                  var u = (t - 0.08) / 0.27
+                  r = Math.round(18 + u * 54)
+                  g = Math.round(24 + u * 26)
+                  b = Math.round(68 + u * 112)
+                } else if (t < 0.68) {
+                  var u2 = (t - 0.35) / 0.33
+                  r = Math.round(72 + u2 * 168)
+                  g = Math.round(50 + u2 * 48)
+                  b = Math.round(180 - u2 * 70)
+                } else {
+                  var u3 = (t - 0.68) / 0.32
+                  r = Math.round(240 + u3 * 15)
+                  g = Math.round(98 + u3 * 150)
+                  b = Math.round(110 + u3 * 90)
+                }
+                return "rgb(" + r + "," + g + "," + b + ")"
+              }
+
+              onPaint: {
+                var ctx = getContext("2d")
+                var w = width
+                var h = height
+                ctx.clearRect(0, 0, w, h)
+                ctx.fillStyle = "rgba(8, 10, 16, 0.92)"
+                ctx.fillRect(0, 0, w, h)
+
+                var hist = root.spectrogramHistory
+                var cols = 64
+                var rows = 24
+                var cellW = w / cols
+                var cellH = h / rows
+
+                // Draw scrolling waterfall left-to-right (newest at right edge)
+                var startCol = cols - hist.length
+                for (var c = 0; c < hist.length; c++) {
+                  var frame = hist[c]
+                  if (!frame) continue
+                  var x = (startCol + c) * cellW
+                  for (var r = 0; r < rows && r < frame.length; r++) {
+                    var val = Number(frame[r]) || 0
+                    if (val <= 0.06) continue
+                    var y = h - (r + 1) * cellH
+                    ctx.fillStyle = heatColor(val)
+                    ctx.fillRect(x, y, Math.ceil(cellW), Math.ceil(cellH))
+                  }
+                }
+
+                // Subtle speech-band reference lines (300 Hz, 1 kHz, 3 kHz)
+                ctx.fillStyle = "rgba(255, 255, 255, 0.14)"
+                ctx.fillRect(0, Math.round(h * 0.68), w, 1)
+                ctx.fillRect(0, Math.round(h * 0.43), w, 1)
+                ctx.fillRect(0, Math.round(h * 0.20), w, 1)
+              }
+            }
+
+            // Compact frequency axis overlay (60 Hz .. 8 kHz)
+            Column {
+              anchors.left: parent.left
+              anchors.top: parent.top
+              anchors.bottom: parent.bottom
+              anchors.margins: Style.space(4)
+              spacing: Style.space(13)
+              AsrUi.PlainText { text: "8k"; font.pixelSize: Math.max(8, Style.font.caption - 2); color: Util.alpha("#ffffff", 0.58) }
+              AsrUi.PlainText { text: "3k"; font.pixelSize: Math.max(8, Style.font.caption - 2); color: Util.alpha("#ffffff", 0.58) }
+              AsrUi.PlainText { text: "1k"; font.pixelSize: Math.max(8, Style.font.caption - 2); color: Util.alpha("#ffffff", 0.58) }
+              AsrUi.PlainText { text: "60"; font.pixelSize: Math.max(8, Style.font.caption - 2); color: Util.alpha("#ffffff", 0.58) }
+            }
+          }
+
+          // Live DSP telemetry readout
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            AsrUi.PlainText {
+              text: "RAW " + root.debugRawDb.toFixed(0) + "dB \u2192 OUT " + root.debugOutDb.toFixed(0) + "dB"
+                + " · PK " + root.debugPeakDb.toFixed(0) + "dB"
+                + " · AGC " + (root.debugAgcDb >= 0 ? "+" : "") + root.debugAgcDb.toFixed(1) + "dB"
+                + " · FLR " + root.debugFloorDb.toFixed(0) + "dB"
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              color: root.mutedColor
+              Layout.fillWidth: true
+            }
+
+            AsrUi.PlainText {
+              visible: root.debugLimiterActive
+              text: "LIM"
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              font.bold: true
+              color: Commons.Color.urgent
+            }
+
+            AsrUi.PlainText {
+              text: root.debugPushMs.toFixed(1) + "ms"
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              color: Commons.Color.accent
+            }
+          }
         }
       }
     }
@@ -1105,6 +1263,20 @@ Panel {
           InlineSwitch {
             checked: root.autoGain
             onToggled: root.runCtl(["set", "agc", root.autoGain ? "false" : "true"])
+          }
+        }
+
+        // Debug Spectrogram Toggle
+        RowLayout {
+          Layout.fillWidth: true
+          AsrUi.PlainText {
+            text: strings.t("label.debugSpectrogram")
+            font.pixelSize: Style.font.caption
+            Layout.fillWidth: true
+          }
+          InlineSwitch {
+            checked: root.debugMode
+            onToggled: root.runCtl(["set", "debug", root.debugMode ? "false" : "true"])
           }
         }
 

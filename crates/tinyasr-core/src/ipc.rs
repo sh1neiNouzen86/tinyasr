@@ -30,6 +30,21 @@ pub struct DownloadState {
     pub step: String,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugAudioMetrics {
+    pub raw_rms_db: f32,
+    pub boosted_rms_db: f32,
+    pub peak_db: f32,
+    pub noise_floor_db: f32,
+    pub base_gain_db: f32,
+    pub agc_gain_db: f32,
+    pub limiter_active: bool,
+    pub push_ms: f32,
+    /// 24 log-spaced frequency bins (60 Hz .. 8 kHz), normalized 0.0..=1.0.
+    pub spectrum: Vec<f32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveSessionState {
@@ -42,6 +57,8 @@ pub struct LiveSessionState {
     pub committed_text: String,
     pub partial_text: String,
     pub combined_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debug: Option<DebugAudioMetrics>,
 }
 
 impl Default for LiveSessionState {
@@ -56,6 +73,7 @@ impl Default for LiveSessionState {
             committed_text: String::new(),
             partial_text: String::new(),
             combined_text: String::new(),
+            debug: None,
         }
     }
 }

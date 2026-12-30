@@ -94,6 +94,7 @@ fn cmd_status(args: &[String]) -> Result<(), String> {
         snap.settings.input_gain_db,
         if snap.settings.auto_gain { "on" } else { "off" }
     );
+    println!("  Debug HUD:  {}", if snap.settings.debug_mode { "on" } else { "off" });
     println!("  HUD:        {}", snap.settings.show_hud);
     println!(
         "  Auto-stop:  {}",
@@ -426,6 +427,7 @@ fn cmd_set(args: &[String]) -> Result<(), String> {
             patch.input_gain_db = Some(db);
         }
         "agc" | "auto-gain" => patch.auto_gain = Some(parse_bool(&val)?),
+        "debug" | "debug-mode" | "spectrogram" => patch.debug_mode = Some(parse_bool(&val)?),
         "source" | "audio-source" => patch.audio_source = Some(val),
         "shortcut" => patch.shortcut = Some(val),
         "llm-url" | "local-llm-url" => patch.local_llm_url = Some(val),
@@ -773,7 +775,7 @@ USAGE:
 
 SETTINGS KEYS:
   model, language, mode, output (type-and-copy|type-only|copy-only|paste-shortcut),
-  gain (0..30 dB), agc (true|false), auto-stop (0..30), hud (true|false),
-  notify (true|false), threads (1..16), source, shortcut, llm-url, llm-model"
+  gain (0..30 dB), agc (true|false), debug (true|false), auto-stop (0..30),
+  hud (true|false), notify (true|false), threads (1..16), source, shortcut, llm-url, llm-model"
     );
 }
