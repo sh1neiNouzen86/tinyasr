@@ -206,7 +206,7 @@ impl Default for Settings {
             notify_on_complete: false,
             threads: default_threads,
             audio_source: String::new(),
-            shortcut: "Super+Shift+Space".into(),
+            shortcut: "Alt+Space · Right Alt".into(),
             vocabulary: Vec::new(),
             replacements: Vec::new(),
             local_llm_url: String::new(),
@@ -236,7 +236,7 @@ impl Settings {
         self.threads = self.threads.clamp(1, 16);
         self.shortcut = self.shortcut.trim().chars().take(48).collect();
         if self.shortcut.is_empty() {
-            self.shortcut = "Super+Shift+Space".into();
+            self.shortcut = "Alt+Space · Right Alt".into();
         }
         self.vocabulary.retain(|v| !v.trim().is_empty());
         self.vocabulary.truncate(200);

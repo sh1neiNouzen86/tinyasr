@@ -14,6 +14,11 @@ use tinyasr_daemon::audio::{self, FileDecoder};
 use tinyasr_daemon::downloader;
 
 fn main() {
+    // Allow downstream pipes (e.g. `tinyasr-ctl models list | head`) to close cleanly without panicking.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         print_usage();

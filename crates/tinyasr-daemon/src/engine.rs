@@ -148,39 +148,53 @@ impl DaemonEngine {
             )
         };
 
-        let capture = MicCapture::start(&settings.audio_source)?;
         let stop_flag = Arc::new(AtomicBool::new(false));
         let cancel_flag = Arc::new(AtomicBool::new(false));
-
-        {
-            let mut g = self.state.lock().unwrap();
-            g.phase = Phase::Recording;
-            g.last_error = None;
-            g.live = LiveSessionState {
-                active: true,
-                mode_id: mode.id.clone(),
-                language: requested_lang.clone(),
-                detected_language: if requested_lang.eq_ignore_ascii_case("auto") {
-                    None
-                } else {
-                    Some(requested_lang.clone())
-                },
-                elapsed_secs: 0.0,
-                audio_level: 0.0,
-                committed_text: String::new(),
-                partial_text: String::new(),
-                combined_text: String::new(),
-            };
-            g.recording = Some(ActiveRecording {
-                stop_flag: Arc::clone(&stop_flag),
-                cancel_flag: Arc::clone(&cancel_flag),
-            });
-        }
-        self.emit();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
         let state = Arc::clone(&self.state);
         let on_change = Arc::clone(&self.on_change);
+        let stop_clone = Arc::clone(&stop_flag);
+        let cancel_clone = Arc::clone(&cancel_flag);
+        let source = settings.audio_source.clone();
+
+        // Spawn capture on the recording thread itself so PR_SET_PDEATHSIG tracks
+        // this long-lived thread rather than the short-lived IPC handler thread.
         std::thread::spawn(move || {
+            let capture = match MicCapture::start(&source) {
+                Ok(c) => c,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                    return;
+                }
+            };
+            {
+                let mut g = state.lock().unwrap();
+                g.phase = Phase::Recording;
+                g.last_error = None;
+                g.live = LiveSessionState {
+                    active: true,
+                    mode_id: mode.id.clone(),
+                    language: requested_lang.clone(),
+                    detected_language: if requested_lang.eq_ignore_ascii_case("auto") {
+                        None
+                    } else {
+                        Some(requested_lang.clone())
+                    },
+                    elapsed_secs: 0.0,
+                    audio_level: 0.0,
+                    committed_text: String::new(),
+                    partial_text: String::new(),
+                    combined_text: String::new(),
+                };
+                g.recording = Some(ActiveRecording {
+                    stop_flag: Arc::clone(&stop_clone),
+                    cancel_flag: Arc::clone(&cancel_clone),
+                });
+            }
+            on_change(snapshot_from(&state));
+            let _ = ready_tx.send(Ok(()));
+
             run_recording_loop(
                 state,
                 on_change,
@@ -190,12 +204,16 @@ impl DaemonEngine {
                 settings,
                 mode,
                 requested_lang,
-                stop_flag,
-                cancel_flag,
+                stop_clone,
+                cancel_clone,
             );
         });
 
-        Ok(self.snapshot())
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(self.snapshot()),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("audio capture thread exited unexpectedly".into()),
+        }
     }
 
     pub fn stop(&self) -> Result<StatusSnapshot, String> {
@@ -768,8 +786,10 @@ fn run_recording_loop(
             }
         }
 
-        // Emit live HUD state at ~15 Hz while recording.
-        if last_emit.elapsed() >= Duration::from_millis(65) {
+        // Emit live HUD state at ~15 Hz while recording (skip if already cancelled).
+        if !cancel_flag.load(Ordering::SeqCst)
+            && last_emit.elapsed() >= Duration::from_millis(65)
+        {
             last_emit = Instant::now();
             let committed_text = postprocess::join_words(&committed_words);
             let mut partial_words = Vec::with_capacity(partial_open.len() + partial_tail.len());

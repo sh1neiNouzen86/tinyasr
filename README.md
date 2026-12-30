@@ -58,12 +58,19 @@ omarchy bar put io.github.sh1neinouzen86.tinyasr --section right
 systemctl --user enable --now omarchy-tinyasr.service
 ```
 
-### Hyprland Global Dictation Shortcut
+### Native Omarchy Dictation Backend (Replaces Superwhisper)
 
-Add to `~/.config/hypr/bindings.conf`:
+Register TinyASR as Omarchy's default dictation backend so Omarchy's built-in Hyprland bindings (`Alt+Space` toggle dictation and hold `Right Alt` push-to-talk) drive `tinyasr` directly:
 
-```ini
-bindd = SUPER SHIFT, SPACE, Toggle TinyASR dictation, exec, tinyasr-ctl toggle
+```bash
+omarchy-dictation-use tinyasr && hyprctl reload
+```
+
+Verify active dictation bindings:
+
+```bash
+omarchy default dictation
+omarchy menu keybindings --print | grep -i dictation
 ```
 
 ## Bar Widget Controls
@@ -130,6 +137,8 @@ omarchy plugin remove io.github.sh1neinouzen86.tinyasr
 systemctl --user disable --now omarchy-tinyasr.service 2>/dev/null || true
 rm -f ~/.local/bin/tinyasrd \
       ~/.local/bin/tinyasr-ctl \
+      ~/.local/bin/tinyasr \
+      ~/.local/bin/omarchy-dictation-tinyasr \
       ~/.config/systemd/user/omarchy-tinyasr.service
 systemctl --user daemon-reload 2>/dev/null || true
 ```

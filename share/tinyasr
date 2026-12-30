@@ -1,0 +1,3 @@
+#!/bin/bash
+# CLI alias for tinyasr-ctl and marker command checked by Omarchy's default/hypr/bindings/dictation.lua.
+exec "$(dirname "$0")/tinyasr-ctl" "$@"

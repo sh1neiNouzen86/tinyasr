@@ -45,7 +45,7 @@ Panel {
   property int autoStopSilenceSecs: 0
   property bool daemonShowHud: true
   property bool notifyOnComplete: false
-  property string shortcutLabel: "Super+Shift+Space"
+  property string shortcutLabel: "Alt+Space · Right Alt"
   property int vocabCount: 0
   property int replacementCount: 0
 
@@ -219,7 +219,7 @@ Panel {
         root.daemonShowHud = data.settings.showHud !== false
         root.notifyOnComplete = Boolean(data.settings.notifyOnComplete)
         var rawShortcut = String(data.settings.shortcut || "").trim()
-        root.shortcutLabel = rawShortcut.length > 0 ? rawShortcut.slice(0, 48) : "Super+Shift+Space"
+        root.shortcutLabel = rawShortcut.length > 0 ? rawShortcut.slice(0, 48) : "Alt+Space · Right Alt"
         root.vocabCount = Array.isArray(data.settings.vocabulary) ? data.settings.vocabulary.length : 0
         root.replacementCount = Array.isArray(data.settings.replacements) ? data.settings.replacements.length : 0
       }

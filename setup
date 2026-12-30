@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build and install tinyasrd and tinyasr-ctl for Linux and Omarchy.
+# Build and install tinyasrd, tinyasr-ctl, and the Omarchy dictation backend adapter.
 
 set -euo pipefail
 
@@ -11,20 +11,33 @@ cargo build --release --locked --manifest-path "$root/Cargo.toml" --workspace
 
 install -Dm755 "$root/target/release/tinyasrd" "$prefix/bin/tinyasrd"
 install -Dm755 "$root/target/release/tinyasr-ctl" "$prefix/bin/tinyasr-ctl"
+install -Dm755 "$root/share/tinyasr" "$prefix/bin/tinyasr"
+install -Dm755 "$root/share/omarchy-dictation-tinyasr" "$prefix/bin/omarchy-dictation-tinyasr"
 
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 install -Dm644 "$root/share/omarchy-tinyasr.service" "$unit_dir/omarchy-tinyasr.service"
 sed -i "s|@BINDIR@|$prefix/bin|g" "$unit_dir/omarchy-tinyasr.service"
 systemctl --user daemon-reload 2>/dev/null || true
 
+# Replace any previously auto-spawned daemon and restart the user service so updated binaries take effect.
+pkill -x tinyasrd 2>/dev/null || true
+if systemctl --user is-enabled --quiet omarchy-tinyasr.service 2>/dev/null; then
+  systemctl --user restart omarchy-tinyasr.service
+fi
+
 echo ""
 echo "Installed:"
 echo "  $prefix/bin/tinyasrd"
 echo "  $prefix/bin/tinyasr-ctl"
+echo "  $prefix/bin/tinyasr"
+echo "  $prefix/bin/omarchy-dictation-tinyasr"
 echo "  $unit_dir/omarchy-tinyasr.service"
 echo ""
 echo "Running verification..."
 "$prefix/bin/tinyasr-ctl" --verify
+echo ""
+echo "Activate TinyASR as Omarchy's default dictation backend (replaces superwhisper, enables Alt+Space & Right Alt push-to-talk):"
+echo "  omarchy-dictation-use tinyasr && hyprctl reload"
 echo ""
 echo "Download the default English / Spanish / Italian / Portuguese model (~31 MiB):"
 echo "  tinyasr-ctl models download en-es-it-pt"
@@ -34,6 +47,3 @@ echo "  omarchy bar put io.github.sh1neinouzen86.tinyasr --section right"
 echo ""
 echo "Optional — enable the background daemon at login:"
 echo "  systemctl --user enable --now omarchy-tinyasr.service"
-echo ""
-echo "Optional — add a Hyprland dictation shortcut in ~/.config/hypr/bindings.conf:"
-echo "  bindd = SUPER SHIFT, SPACE, Toggle TinyASR dictation, exec, tinyasr-ctl toggle"

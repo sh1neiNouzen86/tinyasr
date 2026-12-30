@@ -62,6 +62,8 @@ package() {
   cd "$srcdir/$pkgname-$pkgver"
   install -Dm755 target/release/tinyasrd "$pkgdir/usr/bin/tinyasrd"
   install -Dm755 target/release/tinyasr-ctl "$pkgdir/usr/bin/tinyasr-ctl"
+  install -Dm755 share/tinyasr "$pkgdir/usr/bin/tinyasr"
+  install -Dm755 share/omarchy-dictation-tinyasr "$pkgdir/usr/bin/omarchy-dictation-tinyasr"
   install -Dm644 share/omarchy-tinyasr.service "$pkgdir/usr/lib/systemd/user/omarchy-tinyasr.service"
   sed -i 's|@BINDIR@|/usr/bin|g' "$pkgdir/usr/lib/systemd/user/omarchy-tinyasr.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
