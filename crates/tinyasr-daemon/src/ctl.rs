@@ -89,6 +89,11 @@ fn cmd_status(args: &[String]) -> Result<(), String> {
     println!("  Language:   {}", snap.settings.language);
     println!("  Mode:       {}", snap.settings.mode_id);
     println!("  Output:     {}", snap.settings.output_mode.as_str());
+    println!(
+        "  Mic boost:  +{:.1} dB (AGC {})",
+        snap.settings.input_gain_db,
+        if snap.settings.auto_gain { "on" } else { "off" }
+    );
     println!("  HUD:        {}", snap.settings.show_hud);
     println!(
         "  Auto-stop:  {}",
@@ -411,6 +416,16 @@ fn cmd_set(args: &[String]) -> Result<(), String> {
                 .map_err(|_| "threads must be an integer (1..16)".to_string())?;
             patch.threads = Some(n);
         }
+        "gain" | "input-gain" | "boost" => {
+            let db: f32 = val
+                .trim_end_matches("dB")
+                .trim_end_matches("db")
+                .trim()
+                .parse()
+                .map_err(|_| "gain must be a number in dB (0..30)".to_string())?;
+            patch.input_gain_db = Some(db);
+        }
+        "agc" | "auto-gain" => patch.auto_gain = Some(parse_bool(&val)?),
         "source" | "audio-source" => patch.audio_source = Some(val),
         "shortcut" => patch.shortcut = Some(val),
         "llm-url" | "local-llm-url" => patch.local_llm_url = Some(val),
@@ -758,7 +773,7 @@ USAGE:
 
 SETTINGS KEYS:
   model, language, mode, output (type-and-copy|type-only|copy-only|paste-shortcut),
-  auto-stop (0..30), hud (true|false), notify (true|false), threads (1..16),
-  source, shortcut, llm-url, llm-model"
+  gain (0..30 dB), agc (true|false), auto-stop (0..30), hud (true|false),
+  notify (true|false), threads (1..16), source, shortcut, llm-url, llm-model"
     );
 }

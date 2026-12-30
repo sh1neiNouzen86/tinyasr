@@ -42,6 +42,8 @@ Panel {
   property string detectedLanguage: ""
   property string modeId: "default"
   property string outputMode: "type-and-copy"
+  property real inputGainDb: 12.0
+  property bool autoGain: true
   property int autoStopSilenceSecs: 0
   property bool daemonShowHud: true
   property bool notifyOnComplete: false
@@ -89,6 +91,7 @@ Panel {
   readonly property bool hudVisible: root.showHudSetting && root.daemonShowHud && root.isLive
 
   readonly property var silencePresets: [0, 2, 4, 6]
+  readonly property var gainPresets: [0, 6, 12, 18, 24]
   readonly property var outputPresets: [
     { id: "type-and-copy", labelKey: "label.output.typeAndCopy" },
     { id: "type-only", labelKey: "label.output.typeOnly" },
@@ -215,6 +218,9 @@ Panel {
         root.language = String(data.settings.language || "en")
         root.modeId = String(data.settings.modeId || "default")
         root.outputMode = String(data.settings.outputMode || "type-and-copy")
+        root.inputGainDb = (data.settings.inputGainDb === undefined || data.settings.inputGainDb === null)
+          ? 12.0 : Number(data.settings.inputGainDb)
+        root.autoGain = data.settings.autoGain !== false
         root.autoStopSilenceSecs = Number(data.settings.autoStopSilenceSecs) || 0
         root.daemonShowHud = data.settings.showHud !== false
         root.notifyOnComplete = Boolean(data.settings.notifyOnComplete)
@@ -1043,6 +1049,62 @@ Panel {
                 onClicked: root.runCtl(["set", "output", outputChip.modelData.id])
               }
             }
+          }
+        }
+
+        // Mic Boost Row
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: Style.space(6)
+
+          AsrUi.PlainText {
+            text: strings.t("label.micBoost")
+            font.pixelSize: Style.font.caption
+            Layout.fillWidth: true
+          }
+
+          Row {
+            spacing: Style.space(4)
+            Repeater {
+              model: root.gainPresets
+              Rectangle {
+                id: gainChip
+                required property int modelData
+                readonly property bool selected: Math.round(root.inputGainDb) === modelData
+                width: gainLbl.implicitWidth + Style.space(10)
+                height: Style.space(20)
+                radius: Style.space(4)
+                color: gainChip.selected ? Util.alpha(Commons.Color.accent, 0.22) : root.pillBg
+
+                AsrUi.PlainText {
+                  id: gainLbl
+                  anchors.centerIn: parent
+                  text: gainChip.modelData === 0 ? "0dB" : ("+" + Commons.I18n.formatNumber(gainChip.modelData) + "dB")
+                  font.pixelSize: Style.font.caption
+                  color: gainChip.selected ? Commons.Color.accent : Commons.Color.popups.text
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.runCtl(["set", "gain", String(gainChip.modelData)])
+                }
+              }
+            }
+          }
+        }
+
+        // Auto Gain (AGC) Toggle
+        RowLayout {
+          Layout.fillWidth: true
+          AsrUi.PlainText {
+            text: strings.t("label.autoGain")
+            font.pixelSize: Style.font.caption
+            Layout.fillWidth: true
+          }
+          InlineSwitch {
+            checked: root.autoGain
+            onToggled: root.runCtl(["set", "agc", root.autoGain ? "false" : "true"])
           }
         }
 

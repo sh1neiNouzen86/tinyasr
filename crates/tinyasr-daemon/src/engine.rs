@@ -717,6 +717,7 @@ fn run_recording_loop(
 
     let mut lid_buffer: Vec<f32> = Vec::new();
     let mut chunk_buf: Vec<f32> = Vec::with_capacity(audio::CHUNK_SAMPLES);
+    let mut conditioner = audio::SignalConditioner::new();
     let mut committed_words: Vec<Word> = Vec::new();
     let mut partial_open: Vec<Word> = Vec::new();
     let mut partial_tail: Vec<Word> = Vec::new();
@@ -733,6 +734,12 @@ fn run_recording_loop(
             Err(_) => break,
         };
         total_samples += n;
+        // Read live gain/AGC settings on every chunk so tuning applies immediately mid-recording.
+        let (gain_db, auto_gain) = {
+            let g = state.lock().unwrap();
+            (g.settings.input_gain_db, g.settings.auto_gain)
+        };
+        conditioner.process(&mut chunk_buf, gain_db, auto_gain);
         let level = audio::rms_level(&chunk_buf);
         if level > 0.12 {
             heard_any_speech = true;

@@ -140,6 +140,175 @@ pub fn rms_level(samples: &[f32]) -> f32 {
     ((db + 55.0) / 47.0).clamp(0.0, 1.0)
 }
 
+/// Real-time microphone signal booster:
+/// 1. 60 Hz DC-blocking high-pass filter (removes mic DC bias & sub-bass rumble)
+/// 2. User-configured input gain boost (dB)
+/// 3. Optional adaptive automatic gain control (AGC) gated above a tracked noise floor
+/// 4. Soft-knee tanh limiter so boosted speech never hard-clips into Zipformer/VAD
+pub struct SignalConditioner {
+    hp_prev_in: f32,
+    hp_prev_out: f32,
+    agc_gain: f32,
+    noise_floor_rms: f32,
+    noise_floor_init: bool,
+}
+
+impl Default for SignalConditioner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SignalConditioner {
+    pub fn new() -> Self {
+        Self {
+            hp_prev_in: 0.0,
+            hp_prev_out: 0.0,
+            agc_gain: 1.0,
+            noise_floor_rms: 0.002,
+            noise_floor_init: false,
+        }
+    }
+
+    pub fn process(&mut self, samples: &mut [f32], gain_db: f32, auto_gain: bool) {
+        if samples.is_empty() {
+            return;
+        }
+
+        // 1. High-pass filter (~60 Hz at 16 kHz: r = exp(-2*pi*60/16000) ~= 0.9767)
+        const HP_R: f32 = 0.9767;
+        for s in samples.iter_mut() {
+            let x = *s;
+            let y = x - self.hp_prev_in + HP_R * self.hp_prev_out;
+            self.hp_prev_in = x;
+            self.hp_prev_out = y;
+            *s = y;
+        }
+
+        // 2. Apply base linear gain from user dB setting (0..30 dB => 1.0..31.6x)
+        let base_gain = 10.0f32.powf(gain_db.clamp(0.0, 30.0) / 20.0);
+        let mut sum_sq = 0.0f32;
+        let mut peak = 0.0f32;
+        for s in samples.iter_mut() {
+            let v = *s * base_gain;
+            *s = v;
+            sum_sq += v * v;
+            peak = peak.max(v.abs());
+        }
+        let chunk_rms = (sum_sq / samples.len() as f32).sqrt();
+
+        // 3. Adaptive AGC (only boosts above room floor; pulls down quickly on loud peaks)
+        let target_gain = if auto_gain {
+            if chunk_rms > 1e-5 {
+                if !self.noise_floor_init {
+                    self.noise_floor_rms = chunk_rms.min(0.03);
+                    self.noise_floor_init = true;
+                } else if chunk_rms < self.noise_floor_rms {
+                    // Track quieter pauses quickly
+                    self.noise_floor_rms =
+                        self.noise_floor_rms * 0.85 + chunk_rms * 0.15;
+                } else {
+                    // Creep floor up very slowly so speech doesn't raise it
+                    self.noise_floor_rms =
+                        (self.noise_floor_rms * 0.995 + chunk_rms * 0.005).min(0.05);
+                }
+            }
+
+            // Target healthy ASR speech RMS (~0.16 / -16 dBFS)
+            const TARGET_RMS: f32 = 0.16;
+            const MAX_AGC_GAIN: f32 = 8.0; // up to +18 dB dynamic lift
+            const MIN_AGC_GAIN: f32 = 0.25;
+
+            if peak * self.agc_gain > 0.90 && peak > 1e-5 {
+                (0.85 / peak).clamp(MIN_AGC_GAIN, MAX_AGC_GAIN)
+            } else if chunk_rms > (self.noise_floor_rms * 2.2).max(0.0015) {
+                let desired = (TARGET_RMS / chunk_rms).clamp(1.0, MAX_AGC_GAIN);
+                // Cap by headroom so peaks stay clean
+                let peak_cap = if peak > 1e-5 { 0.88 / peak } else { MAX_AGC_GAIN };
+                desired.min(peak_cap).clamp(MIN_AGC_GAIN, MAX_AGC_GAIN)
+            } else {
+                // During silence/noise floor, gently decay AGC toward modest baseline
+                (self.agc_gain * 0.96 + 1.0 * 0.04).clamp(1.0, MAX_AGC_GAIN)
+            }
+        } else {
+            1.0
+        };
+
+        // Smooth gain transition across the chunk to avoid zipper clicks
+        let start_gain = self.agc_gain;
+        let alpha = if target_gain < start_gain { 0.55 } else { 0.22 };
+        let end_gain = start_gain + (target_gain - start_gain) * alpha;
+        self.agc_gain = end_gain;
+
+        let denom = samples.len().max(1) as f32;
+        for (i, s) in samples.iter_mut().enumerate() {
+            let g = start_gain + (end_gain - start_gain) * (i as f32 / denom);
+            *s = soft_limit(*s * g);
+        }
+    }
+}
+
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    // Transparent below 0.80; smooth tanh knee into [-0.98, 0.98] above.
+    const KNEE: f32 = 0.80;
+    let ax = x.abs();
+    if ax <= KNEE {
+        x
+    } else {
+        let excess = (ax - KNEE) / (1.0 - KNEE);
+        let limited = KNEE + (1.0 - KNEE) * 0.9 * excess.tanh();
+        limited.copysign(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditioner_boosts_quiet_speech_without_clipping() {
+        let mut cond = SignalConditioner::new();
+        // Seed ambient floor with 2 quiet room frames, then feed a quiet 440 Hz tone + DC offset.
+        let mut ambient = vec![0.0005f32; CHUNK_SAMPLES];
+        cond.process(&mut ambient, 12.0, true);
+        let mut ambient2 = vec![0.0005f32; CHUNK_SAMPLES];
+        cond.process(&mut ambient2, 12.0, true);
+
+        let ac_only: Vec<f32> = (0..CHUNK_SAMPLES)
+            .map(|i| 0.012 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16000.0).sin())
+            .collect();
+        let before_ac_rms = rms_level(&ac_only);
+
+        let mut buf = vec![0.0f32; CHUNK_SAMPLES];
+        for _ in 0..8 {
+            for (i, s) in buf.iter_mut().enumerate() {
+                *s = 0.05 + ac_only[i];
+            }
+            cond.process(&mut buf, 12.0, true);
+        }
+        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        let after_rms = rms_level(&buf);
+        assert!(after_rms > before_ac_rms + 0.25, "expected strong AC boost ({after_rms} vs {before_ac_rms})");
+        assert!(peak <= 0.99, "signal clipped: peak={peak}");
+        // DC offset should be removed (mean near 0)
+        let mean: f32 = buf.iter().sum::<f32>() / buf.len() as f32;
+        assert!(mean.abs() < 0.02, "DC offset not removed: mean={mean}");
+    }
+
+    #[test]
+    fn conditioner_limits_loud_bursts_safely() {
+        let mut cond = SignalConditioner::new();
+        let mut buf: Vec<f32> = (0..CHUNK_SAMPLES)
+            .map(|i| 0.95 * (2.0 * std::f32::consts::PI * 300.0 * i as f32 / 16000.0).sin())
+            .collect();
+        cond.process(&mut buf, 24.0, true);
+        for &s in &buf {
+            assert!(s.is_finite() && s.abs() <= 0.99);
+        }
+    }
+}
+
 /// Streams any audio/video file as 16 kHz mono f32le via ffmpeg.
 pub struct FileDecoder {
     child: Child,

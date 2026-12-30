@@ -113,6 +113,8 @@ tinyasr-ctl replace add "super whisper" "Superwhisper"
 
 # Output & behavior settings
 tinyasr-ctl set output type-and-copy    # type-and-copy | type-only | copy-only | paste-shortcut
+tinyasr-ctl set gain 12                 # microphone input boost in dB (0..30, default 12)
+tinyasr-ctl set agc true                # adaptive auto-gain control + soft limiter
 tinyasr-ctl set language auto           # auto (TinyLID) or any code in the active bundle
 tinyasr-ctl set auto-stop 3             # auto-stop after 3s of silence (0 = off)
 tinyasr-ctl set hud true

@@ -176,6 +176,10 @@ pub struct Settings {
     pub notify_on_complete: bool,
     /// Number of CPU worker threads for TinyASR (1..=16).
     pub threads: usize,
+    /// Input microphone gain boost in decibels (0.0..=30.0 dB) applied before VAD/ASR.
+    pub input_gain_db: f32,
+    /// Adaptive automatic gain control (AGC) + soft limiter for quiet microphones.
+    pub auto_gain: bool,
     /// Optional PipeWire/PulseAudio source name (empty = default microphone).
     pub audio_source: String,
     /// Display hint for the user's Hyprland shortcut binding.
@@ -205,6 +209,8 @@ impl Default for Settings {
             show_hud: true,
             notify_on_complete: false,
             threads: default_threads,
+            input_gain_db: 12.0,
+            auto_gain: true,
             audio_source: String::new(),
             shortcut: "Alt+Space · Right Alt".into(),
             vocabulary: Vec::new(),
@@ -234,6 +240,10 @@ impl Settings {
         }
         self.auto_stop_silence_secs = self.auto_stop_silence_secs.min(30);
         self.threads = self.threads.clamp(1, 16);
+        if !self.input_gain_db.is_finite() {
+            self.input_gain_db = 12.0;
+        }
+        self.input_gain_db = self.input_gain_db.clamp(0.0, 30.0);
         self.shortcut = self.shortcut.trim().chars().take(48).collect();
         if self.shortcut.is_empty() {
             self.shortcut = "Alt+Space · Right Alt".into();
@@ -316,6 +326,8 @@ pub struct SettingsPatch {
     pub show_hud: Option<bool>,
     pub notify_on_complete: Option<bool>,
     pub threads: Option<usize>,
+    pub input_gain_db: Option<f32>,
+    pub auto_gain: Option<bool>,
     pub audio_source: Option<String>,
     pub shortcut: Option<String>,
     pub local_llm_url: Option<String>,
@@ -347,6 +359,12 @@ impl Settings {
         }
         if let Some(v) = patch.threads {
             self.threads = v;
+        }
+        if let Some(v) = patch.input_gain_db {
+            self.input_gain_db = v;
+        }
+        if let Some(v) = patch.auto_gain {
+            self.auto_gain = v;
         }
         if let Some(v) = patch.audio_source {
             self.audio_source = v;

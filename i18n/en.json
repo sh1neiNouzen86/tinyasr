@@ -36,6 +36,8 @@
   "label.output.copyOnly": "Clipboard",
   "label.output.pasteShortcut": "Paste",
   "label.autoStop": "Silence Auto-Stop",
+  "label.micBoost": "Mic Boost",
+  "label.autoGain": "Auto Gain (AGC)",
   "label.off": "Off",
   "label.floatingHud": "Floating Recording HUD",
   "label.notifications": "Completion Notification",
